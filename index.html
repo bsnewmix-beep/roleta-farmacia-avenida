@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Roleta Premiada - Farmácia</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 0;
+      padding: 0;
+      
+      /* Imagem de Fundo do Imgur */
+      background-image: url("https://i.imgur.com/eDvxeeu.png"); 
+      
+      background-size: cover;
+      background-position: center;
+      background-repeat: no-repeat;
+      background-attachment: fixed;
+      
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      min-height: 100vh;
+    }
+
+    /* Painel de Vidro escuro para leitura do texto sobre o fundo */
+    .overlay {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      background: rgba(0, 0, 0, 0.7); 
+      padding: 30px;
+      border-radius: 20px;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.6);
+      backdrop-filter: blur(5px);
+      width: 340px;
+    }
+
+    .roleta-container {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      margin: 25px 0;
+    }
+
+    .ponteiro {
+      position: absolute;
+      top: -15px;
+      z-index: 10;
+      width: 0;
+      height: 0;
+      border-left: 15px solid transparent;
+      border-right: 15px solid transparent;
+      border-top: 35px solid #ffeb3b; /* Seta Amarela para contrastar com Verde/Vermelho */
+      filter: drop-shadow(0px 3px 3px rgba(0,0,0,0.5));
+    }
+
+    canvas {
+      background: #fff;
+      border-radius: 50%;
+      box-shadow: 0 0 25px rgba(0,0,0,0.6);
+    }
+
+    input {
+      padding: 15px;
+      font-size: 16px;
+      width: 100%;
+      box-sizing: border-box;
+      text-align: center;
+      border-radius: 8px;
+      border: none;
+      box-shadow: 0 4px 6px rgba(0,0,0,0.2);
+      outline: none;
+    }
+
+    button {
+      padding: 15px;
+      font-size: 18px;
+      font-weight: bold;
+      width: 100%;
+      background: linear-gradient(45deg, #1b5e20, #4caf50); /* Botão Verde Farmácia */
+      color: #fff;
+      border: none;
+      border-radius: 10px;
+      cursor: pointer;
+      box-shadow: 0 5px 15px rgba(0,0,0,0.4);
+      transition: transform 0.2s;
+    }
+
+    button:hover {
+      transform: scale(1.02);
+    }
+
+    button:disabled {
+      background: #757575;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    #resultado {
+      margin-top: 20px;
+      font-size: 20px;
+      font-weight: bold;
+      color: #fff;
+      text-align: center;
+      min-height: 24px;
+      text-shadow: 1px 1px 3px rgba(0,0,0,0.8);
+    }
+  </style>
+</head>
+<body>
+
+<div class="overlay">
+  <input type="text" id="cpf" placeholder="Digite seu CPF" maxlength="14" autocomplete="off">
+
+  <div class="roleta-container">
+    <div class="ponteiro"></div>
+    <canvas id="roleta" width="300" height="300"></canvas>
+  </div>
+
+  <button id="btnGirar">Girar a Roleta</button>
+  <div id="resultado"></div>
+</div>
+
+<script>
+// 1. Configuração de 6 Prêmios e Chances Oficiais (Soma = 100)
+const premios = [
+  { nome: "VALE R$20", chance: 5 },
+  { nome: "15% OFF", chance: 10 },
+  { nome: "10% OFF", chance: 15 },
+  { nome: "5% OFF", chance: 20 },
+  { nome: "BRINDE", chance: 10 },
+  { nome: "NÃO GANHOU", chance: 40 }
+];
+
+const canvas = document.getElementById('roleta');
+const ctx = canvas.getContext('2d');
+const total = premios.length;
+const angulo = (2 * Math.PI) / total;
+
+let rotacaoAtual = 0;
+let ultimoTick = 0;
+let audioCtx;
+
+// Algoritmo Real de Validação de CPF
+function validarCPF(cpf) {
+  cpf = cpf.replace(/[^\d]+/g, '');
+  if (cpf.length !== 11) return false;
+  if (/^(\d)\1{10}$/.test(cpf)) return false;
+
+  let soma = 0, resto;
+  for (let i = 1; i <= 9; i++) soma += parseInt(cpf.substring(i - 1, i)) * (11 - i);
+  resto = (soma * 10) % 11;
+  if (resto === 10 || resto === 11) resto = 0;
+  if (resto !== parseInt(cpf.substring(9, 10))) return false;
+
+  soma = 0;
+  for (let i = 1; i <= 10; i++) soma += parseInt(cpf.substring(i - 1, i)) * (12 - i);
+  resto = (soma * 10) % 11;
+  if (resto === 10 || resto === 11) resto = 0;
+  if (resto !== parseInt(cpf.substring(10, 11))) return false;
+
+  return true;
+}
+
+// Máscara dinâmica de CPF
+document.getElementById('cpf').addEventListener('input', function(e) {
+  let v = e.target.value.replace(/\D/g, '');
+  if (v.length > 11) v = v.slice(0, 11);
+  v = v.replace(/(\d{3})(\d)/, "$1.$2");
+  v = v.replace(/(\d{3})(\d)/, "$1.$2");
+  v = v.replace(/(\d{3})(\d{1,2})$/, "$1-$2");
+  e.target.value = v;
+});
+
+function initAudio() {
+  if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  if (audioCtx.state === 'suspended') audioCtx.resume();
+}
+
+function clickSom() {
+  if (!audioCtx) return;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+  osc.frequency.value = 800;
+  osc.type = 'triangle';
+  gain.gain.value = 0.05;
+  osc.start();
+  osc.stop(audioCtx.currentTime + 0.03);
+}
+
+function desenhar(rot = 0) {
+  ctx.clearRect(0, 0, 300, 300);
+
+  for (let i = 0; i < total; i++) {
+    const inicio = i * angulo + rot;
+    const fim = inicio + angulo;
+
+    ctx.beginPath();
+    ctx.moveTo(150, 150);
+    ctx.arc(150, 150, 150, inicio, fim);
+
+    const grad = ctx.createLinearGradient(0, 0, 300, 300);
+    
+    // 2. Cores da Farmácia (Alternando entre Verde Escuro e Vermelho Escuro)
+    grad.addColorStop(0, i % 2 === 0 ? '#1b5e20' : '#b71c1c'); 
+    grad.addColorStop(1, i % 2 === 0 ? '#388e3c' : '#d32f2f'); 
+
+    ctx.fillStyle = grad;
+    ctx.fill();
+
+    ctx.strokeStyle = '#fff';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    ctx.save();
+    ctx.translate(150, 150);
+    ctx.rotate(inicio + angulo / 2);
+    ctx.fillStyle = '#fff'; // Letra Branca para melhor contraste
+    ctx.font = "bold 16px Arial";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(premios[i].nome, 85, 0);
+    ctx.restore();
+  }
+
+  // Centro da roleta
+  ctx.beginPath();
+  ctx.arc(150, 150, 25, 0, 2 * Math.PI);
+  ctx.fillStyle = '#fff';
+  ctx.fill();
+  ctx.strokeStyle = '#e0e0e0';
+  ctx.lineWidth = 4;
+  ctx.stroke();
+}
+
+desenhar();
+
+function escolherPremioIndex() {
+  const totalChance = premios.reduce((s, p) => s + p.chance, 0);
+  const rand = Math.random() * totalChance;
+
+  let acumulado = 0;
+  for (let i = 0; i < premios.length; i++) {
+    acumulado += premios[i].chance;
+    if (rand <= acumulado) return i;
+  }
+  return 0;
+}
+
+function hoje() {
+  return new Date().toISOString().split('T')[0];
+}
+
+function girar() {
+  initAudio();
+
+  const cpfInput = document.getElementById('cpf');
+  const cpfPuro = cpfInput.value.replace(/\D/g, '');
+
+  if (!validarCPF(cpfPuro)) {
+    alert('CPF inválido! Por favor, use um CPF real.');
+    cpfInput.focus();
+    return;
+  }
+
+  const registro = JSON.parse(localStorage.getItem('roletaCPF') || '{}');
+  if (registro[cpfPuro] === hoje()) {
+    document.getElementById('resultado').innerText = "❌ Você já jogou hoje! Volte amanhã.";
+    return;
+  }
+
+  const btn = document.getElementById('btnGirar');
+  btn.disabled = true;
+  document.getElementById('resultado').innerText = "🍀 Sorteando...";
+
+  const index = escolherPremioIndex();
+  const voltas = 6;
+
+  const compensacaoPonteiro = Math.PI / 2;
+  const anguloCentroFatia = (index * angulo) + (angulo / 2);
+  const anguloFinal = (voltas * 2 * Math.PI) + (2 * Math.PI - anguloCentroFatia) - compensacaoPonteiro;
+
+  let inicio = null;
+  const duracao = 4000;
+
+  function animar(t) {
+    if (!inicio) inicio = t;
+    const p = Math.min((t - inicio) / duracao, 1);
+    const ease = 1 - Math.pow(1 - p, 4); 
+
+    rotacaoAtual = anguloFinal * ease;
+    desenhar(rotacaoAtual);
+
+    const tickAtual = Math.floor(rotacaoAtual / angulo);
+    if (tickAtual !== ultimoTick) {
+      clickSom();
+      ultimoTick = tickAtual;
+    }
+
+    if (p < 1) {
+      requestAnimationFrame(animar);
+    } else {
+      registro[cpfPuro] = hoje();
+      localStorage.setItem('roletaCPF', JSON.stringify(registro));
+      document.getElementById('resultado').innerText = `🎉 Resultado: ${premios[index].nome}!`;
+      btn.disabled = false;
+    }
+  }
+
+  requestAnimationFrame(animar);
+}
+
+document.getElementById('btnGirar').addEventListener('click', girar);
+</script>
+
+</body>
+</html>
